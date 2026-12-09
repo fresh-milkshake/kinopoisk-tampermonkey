@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Кнопка "Смотреть сейчас" для кинопоиска
 // @namespace    http://tampermonkey.net/
-// @version      2026-06-12
+// @version      2026-12-10
 // @description  Ищет фильм или сериал с Кинопоиска на Kinogo и Lordfilm через Google
 // @author       @fresh-milkshake
 // @match        https://www.kinopoisk.ru/*
@@ -17,6 +17,7 @@
 
     const SEARCH_MARKER = 'kinopoisk_watch_provider';
     const SEARCH_TIMEOUT_MS = 10000;
+    const WATCH_BUTTONS_SELECTOR = '[data-kinopoisk-watch-buttons]';
     const PROVIDERS = [
         {
             id: 'kinogo',
@@ -110,13 +111,13 @@
         window.setTimeout(() => observer.disconnect(), SEARCH_TIMEOUT_MS);
     }
 
-    function getMovieTitle() {
-        return document.querySelector('h1')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+    function getMovieHeading() {
+        if (!/^\/(?:film|series)\/\d+\/?$/.test(window.location.pathname)) return null;
+        return document.querySelector('main h1');
     }
 
-    function findWillWatchButton() {
-        return Array.from(document.querySelectorAll('button, a, [role="button"]'))
-            .find((element) => element.textContent?.replace(/\s+/g, ' ').trim() === 'Буду смотреть');
+    function getMovieTitle(heading) {
+        return heading?.textContent.replace(/\s+/g, ' ').trim() || '';
     }
 
     function createPlayIcon() {
@@ -135,24 +136,27 @@
         return searchUrl.href;
     }
 
-    function createWatchButton(provider, nativeButton) {
+    function createWatchButton(provider) {
         const button = document.createElement('button');
-        button.className = nativeButton.className;
         button.type = 'button';
         button.title = `Найти на ${provider.id}`;
         button.dataset.kinopoiskWatchProvider = provider.id;
 
-        button.style.display = 'inline-flex';
-        button.style.alignItems = 'center';
-        button.style.justifyContent = 'center';
-        button.style.backgroundColor = provider.color;
-        button.style.color = provider.textColor;
-        button.style.border = 'none';
-        button.style.borderRadius = '5.2rem';
-        button.style.padding = '1.4rem 1.8rem';
-        button.style.marginRight = '0.6rem';
-        button.style.cursor = 'pointer';
-        button.style.whiteSpace = 'nowrap';
+        Object.assign(button.style, {
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: provider.color,
+            color: provider.textColor,
+            border: 'none',
+            borderRadius: '26px',
+            minHeight: '52px',
+            padding: '0 18px',
+            font: 'inherit',
+            fontWeight: '600',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+        });
 
         if (provider.id === 'kinogo') {
             button.appendChild(createPlayIcon());
@@ -166,7 +170,7 @@
             event.preventDefault();
             event.stopPropagation();
 
-            const title = getMovieTitle();
+            const title = getMovieTitle(getMovieHeading());
             if (!title) return;
 
             window.open(buildGoogleSearchUrl(title, provider.id), '_blank', 'noopener,noreferrer');
@@ -175,21 +179,44 @@
         return button;
     }
 
-    function addWatchButtons() {
-        const title = getMovieTitle();
-        const willWatchButton = findWillWatchButton();
-        const buttonsContainer = willWatchButton?.closest('[class*="buttonsContainer"]')
-            || document.querySelector('[class*="buttonsContainer"]');
-
-        if (!title || !buttonsContainer || !willWatchButton) return;
-        if (buttonsContainer.querySelector('[data-kinopoisk-watch-provider]')) return;
-
-        const fragment = document.createDocumentFragment();
+    function createWatchButtons() {
+        const group = document.createElement('div');
+        group.dataset.kinopoiskWatchButtons = '';
+        Object.assign(group.style, {
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '6px',
+        });
         for (const provider of PROVIDERS) {
-            fragment.appendChild(createWatchButton(provider, willWatchButton));
+            group.appendChild(createWatchButton(provider));
+        }
+        return group;
+    }
+
+    function addWatchButtons() {
+        const heading = getMovieHeading();
+        const existingGroup = document.querySelector(WATCH_BUTTONS_SELECTOR);
+        if (!getMovieTitle(heading)) {
+            existingGroup?.remove();
+            return;
         }
 
-        buttonsContainer.insertBefore(fragment, buttonsContainer.firstChild);
+        const header = heading.closest('[class*="styles_header__"]');
+        const actions = header?.querySelector('[class*="buttonsContainer__"]');
+        const hasWatchLabel = Array.from(actions?.querySelectorAll('button, a, [role="button"]') ?? [])
+            .some((element) => element.textContent.replace(/\s+/g, ' ').trim() === 'Буду смотреть');
+        const inline = hasWatchLabel && !actions.querySelector('a[href*="/afisha/"]');
+        const anchor = actions || heading;
+        const currentGroup = inline ? actions.firstElementChild : anchor.nextElementSibling;
+        if (existingGroup && existingGroup === currentGroup) return;
+
+        const group = existingGroup || createWatchButtons();
+        group.style.margin = inline ? '0 6px 0 0' : '8px 0';
+        if (inline) {
+            actions.prepend(group);
+        } else {
+            anchor.after(group);
+        }
     }
 
     function observeKinopoiskPage() {
